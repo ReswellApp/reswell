@@ -228,12 +228,18 @@ export default function AdminOrderDetailPage() {
   })
   const showCarrierTracking =
     o.fulfillment_method === "shipping" && Boolean(o.tracking_number?.trim())
-  const showLegacyManualPayoutRelease =
+  const sellerEarningsReleasedAt = o.seller_earnings_released_at ?? null
+  const fulfillmentReadyForRelease =
+    o.fulfillment_method === "shipping"
+      ? o.delivery_status === "shipped" ||
+        o.delivery_status === "delivered" ||
+        (o.delivery_status === "pending" && Boolean(o.carrier_delivered_at))
+      : o.delivery_status === "picked_up"
+  const showReleaseToWallet =
     canReleaseShippingSellerEarnings &&
-    o.payout?.status === "held" &&
-    o.payout.hold_reason !== "awaiting_carrier_settlement" &&
-    (o.payout.hold_reason === "awaiting_manual_release" ||
-      (o.delivery_status === "delivered" && !o.carrier_delivered_at))
+    o.status === "confirmed" &&
+    !sellerEarningsReleasedAt &&
+    fulfillmentReadyForRelease
   const displayNum = formatOrderNumForCustomer(o.order_num, o.id)
   const shippingAddressBlock = formatShippingAddress(o.shipping_address)
   const displayLineItems =
@@ -245,12 +251,12 @@ export default function AdminOrderDetailPage() {
   const buyerName = participantLabel(o.buyer, "Buyer")
   const sellerName = participantLabel(o.seller, "Seller")
 
-  async function releaseShippingSellerEarnings() {
+  async function releaseSellerEarningsToWallet() {
     if (!id) return
     setReleaseBusy(true)
     try {
       const res = await fetch(
-        `/api/admin/orders/${encodeURIComponent(id)}/release-shipping-seller-earnings`,
+        `/api/admin/orders/${encodeURIComponent(id)}/release-seller-earnings`,
         { method: "POST" },
       )
       const body = (await res.json().catch(() => ({}))) as { error?: string }
@@ -258,7 +264,7 @@ export default function AdminOrderDetailPage() {
         toast.error(typeof body.error === "string" ? body.error : "Could not release earnings")
         return
       }
-      toast.success("Payout approved — seller earnings are now available per your rules.")
+      toast.success("Funds released — seller earnings moved from pending to available in their wallet.")
       bumpRefetch()
     } catch {
       toast.error("Could not release earnings")
@@ -542,47 +548,64 @@ export default function AdminOrderDetailPage() {
                         ).
                       </p>
                     )}
-                    {showLegacyManualPayoutRelease && (
-                      <div className="rounded-md border border-primary/25 bg-primary/[0.04] px-3 py-3 space-y-2">
-                        <p className="text-xs text-muted-foreground leading-relaxed">
-                          <span className="font-medium text-foreground">Legacy manual release: </span>
-                          this order does not use carrier auto-payout. After verifying delivery, use the button below
-                          to credit the seller&apos;s wallet.
-                        </p>
-                        <Button
-                          type="button"
-                          variant="default"
-                          size="sm"
-                          className="gap-2 w-fit"
-                          disabled={releaseBusy}
-                          onClick={() => void releaseShippingSellerEarnings()}
-                        >
-                          {releaseBusy ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <CircleDollarSign className="h-4 w-4" />
-                          )}
-                          Approve payout to seller
-                        </Button>
-                      </div>
-                    )}
-                    {o.payout.status === "held" &&
-                      !showLegacyManualPayoutRelease &&
-                      canReleaseShippingSellerEarnings &&
-                      o.payout.hold_reason !== "awaiting_carrier_settlement" && (
-                      <p className="text-xs text-muted-foreground leading-relaxed border-t border-border/60 pt-3">
-                        Payout is on hold. Carrier-tracked Reswell shipping orders release automatically 4 days
-                        after ShipEngine reports delivery.
-                      </p>
-                    )}
                     {o.payout.status === "held" && !canReleaseShippingSellerEarnings && (
                       <p className="text-xs text-muted-foreground leading-relaxed border-t border-border/60 pt-3">
-                        Only a full admin can use &quot;Approve payout to seller&quot; after delivery is verified.
+                        Only a full admin can use &quot;Release funds to wallet&quot;.
                       </p>
                     )}
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {canReleaseShippingSellerEarnings && o.status === "confirmed" && (
+            <div className="rounded-md border border-primary/25 bg-primary/[0.04] px-3 py-3 space-y-2">
+              <p className="text-sm font-medium text-foreground">Seller wallet</p>
+              {sellerEarningsReleasedAt ? (
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Earnings were moved to the seller&apos;s <span className="font-medium text-foreground">available</span>{" "}
+                  balance on {format(new Date(sellerEarningsReleasedAt), "MMM d, yyyy HH:mm")}.
+                </p>
+              ) : showReleaseToWallet ? (
+                <>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    Earnings are still <span className="font-medium text-foreground">pending</span> in the
+                    seller&apos;s wallet. Releasing now skips any remaining hold
+                    {o.fulfillment_method === "shipping" ? " and marks the order delivered" : ""}, and makes the
+                    funds available to cash out.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    className="gap-2 w-fit"
+                    disabled={releaseBusy}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Release this order's seller earnings from pending to available in the seller's wallet now?",
+                        )
+                      ) {
+                        void releaseSellerEarningsToWallet()
+                      }
+                    }}
+                  >
+                    {releaseBusy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CircleDollarSign className="h-4 w-4" />
+                    )}
+                    Release funds to wallet
+                  </Button>
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {o.fulfillment_method === "shipping"
+                    ? "Funds can be released once the order has shipped."
+                    : "Funds can be released once the seller verifies the pickup code."}
+                </p>
+              )}
             </div>
           )}
 
@@ -617,7 +640,7 @@ export default function AdminOrderDetailPage() {
 
           {(o.status === "confirmed" || o.status === "refunding") &&
             !canRefund &&
-            !showLegacyManualPayoutRelease && (
+            !showReleaseToWallet && (
             <div className="border-t border-border/60 pt-4">
               <p className="text-muted-foreground text-sm">
                 Only a full admin can issue refunds. Employees can review this order and escalate.

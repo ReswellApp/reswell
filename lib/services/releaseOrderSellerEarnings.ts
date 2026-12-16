@@ -8,6 +8,22 @@ import {
 } from "@/lib/klaviyo/track-seller-order-confirmed"
 import { maybeAwardSellerReswellCredit } from "@/lib/services/reswellCreditAwards"
 
+const RELEASE_RPC_ERRORS: Record<string, string> = {
+  order_not_found: "Order not found",
+  order_not_active: "Order is not active (cancelled or refunded)",
+  fulfillment_incomplete: "Order is not delivered or picked up yet",
+  payout_not_found: "No payout record for this order",
+  shipping_payout_not_cleared_for_wallet_release: "Payout is still on hold",
+  invalid_earnings: "Order has no valid seller earnings",
+  pending_balance_insufficient:
+    "Seller's pending wallet balance is lower than this order's earnings — check wallet activity",
+}
+
+function describeReleaseRpcError(message: string | undefined): string {
+  const code = Object.keys(RELEASE_RPC_ERRORS).find((k) => message?.includes(k))
+  return code ? `Could not release seller earnings: ${RELEASE_RPC_ERRORS[code]}` : "Could not release seller earnings"
+}
+
 /**
  * After buyer confirms delivery or seller verifies pickup: credit seller wallet balance
  * (funds were already captured at checkout — card charges settle on the platform Stripe account;
@@ -31,7 +47,7 @@ export async function releaseOrderSellerEarningsAfterFulfillment(
 
   if (rpcErr) {
     console.error("[releaseOrderSellerEarnings] rpc", rpcErr)
-    return { ok: false, error: "Could not release seller earnings" }
+    return { ok: false, error: describeReleaseRpcError(rpcErr.message) }
   }
 
   const releasedNew = didRelease === true
