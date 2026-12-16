@@ -85,6 +85,8 @@ export type AdminOrderDetail = {
   marketplace_message_count: number
   /** Matching payouts row when present — shipping uses held → pending after carrier delivery + four-day hold. */
   payout: { status: string; hold_reason: string | null; released_at: string | null } | null
+  /** When seller earnings for this order moved from pending to available in the seller's wallet. */
+  seller_earnings_released_at?: string | null
   sales_channel: string | null
   /** Six-digit buyer code for local pickup handoff; null for shipping and admin-terminal sales. */
   pickup_code: string | null
@@ -828,7 +830,7 @@ export async function getOrderDetailForAdmin(
   )
   const isTerminalGuestOrder = !buyerId
 
-  const [listingRes, buyerRes, sellerRes, payoutRes, conversation] = await Promise.all([
+  const [listingRes, buyerRes, sellerRes, payoutRes, conversation, earningsTxRes] = await Promise.all([
     supabase.from("listings").select("title, section, city, state").eq("id", listingId).maybeSingle(),
     isTerminalGuestOrder
       ? Promise.resolve({ data: null, error: null })
@@ -838,6 +840,14 @@ export async function getOrderDetailForAdmin(
     isTerminalGuestOrder
       ? Promise.resolve(null)
       : getConversationForBuyerSellerListing(supabase, buyerId, sellerId, listingId),
+    supabase
+      .from("wallet_transactions")
+      .select("created_at")
+      .eq("reference_type", "order_seller_earnings")
+      .eq("reference_id", orderId)
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle(),
   ])
 
   const conversationId = conversation?.id ?? null
@@ -935,6 +945,10 @@ export async function getOrderDetailForAdmin(
           ? ordMeta.carrier_delivered_at
           : null,
       payout,
+      seller_earnings_released_at:
+        typeof (earningsTxRes.data as { created_at?: unknown } | null)?.created_at === "string"
+          ? ((earningsTxRes.data as { created_at: string }).created_at)
+          : null,
       created_at: order.created_at as string,
       refunded_at: (order.refunded_at as string | null) ?? null,
       buyer_id: buyerId,
