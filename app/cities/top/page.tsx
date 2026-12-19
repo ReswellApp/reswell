@@ -7,6 +7,12 @@ import { getCachedTopCitiesDirectory } from "@/lib/cache/top-cities-directory"
 import { resolvePageMetadata } from "@/lib/seo/resolve-page-seo"
 
 export const revalidate = 3600
+/**
+ * Render on request, not during `next build`: the sales map needs the database, and a
+ * build that can't reach it must not fail the deploy. The public site is closed, so
+ * this page is behind the closure screen anyway.
+ */
+export const dynamic = "force-dynamic"
 
 export async function generateMetadata(): Promise<Metadata> {
   return resolvePageMetadata("cities-top")
