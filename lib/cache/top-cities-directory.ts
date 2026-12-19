@@ -19,10 +19,26 @@ const getCachedTopCitiesDirectoryPayload = unstable_cache(
   },
 )
 
-export function getCachedTopCitiesDirectory(): Promise<TopCitiesDirectory> {
-  if (process.env.NODE_ENV === "development") {
-    const supabase = getDb({ consistency: "eventual", purpose: "analytics" })
-    return getTopCitiesDirectory(supabase)
+const EMPTY_TOP_CITIES_DIRECTORY: TopCitiesDirectory = {
+  cities: [],
+  totalCities: 0,
+  totalListings: 0,
+}
+
+/**
+ * Never throws: when the database can't be reached (for example while `next build`
+ * prerenders city pages) this returns an empty directory. The failure isn't cached
+ * by `unstable_cache`, so the next revalidation tries the database again.
+ */
+export async function getCachedTopCitiesDirectory(): Promise<TopCitiesDirectory> {
+  try {
+    if (process.env.NODE_ENV === "development") {
+      const supabase = getDb({ consistency: "eventual", purpose: "analytics" })
+      return await getTopCitiesDirectory(supabase)
+    }
+    return await getCachedTopCitiesDirectoryPayload()
+  } catch (error) {
+    console.error("[getCachedTopCitiesDirectory] falling back to an empty directory", error)
+    return EMPTY_TOP_CITIES_DIRECTORY
   }
-  return getCachedTopCitiesDirectoryPayload()
 }
